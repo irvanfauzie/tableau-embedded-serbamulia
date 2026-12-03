@@ -14,9 +14,16 @@ dotenv.config();
 
 /* jwt setup*/
 
-const secret = process.env.SECRET ?? "EWF/Juf3sg+ycqi/UxhV4pk1LF09FxKT8TqY27J3ZFA=";
-const secretId = process.env.SECRET_ID ?? "47c26826-ada3-4135-9840-c6e75ae6c4c9";
-const clientId = process.env.CLIENT_ID ?? "c632b6d5-5627-48fc-8fea-6e909bf0bd57";
+const secret = process.env.SECRET as string;
+const secretId = process.env.SECRET_ID as string;
+const clientId = process.env.CLIENT_ID as string;
+
+if (!secret || !secretId || !clientId) {
+  throw new Error(
+    "Missing required env vars: SECRET, SECRET_ID, CLIENT_ID must all be set in .env"
+  );
+}
+
 const scopes = ["tableau:views:embed", "tableau:views:embed_authoring"];
 const userId = "tableau.viewer1@serbamulia.co.id";
 const tokenExpiryInMinutes = 10; // Max of 10 minutes.
@@ -179,6 +186,22 @@ export const embedByParamsLimitedV2 = async (req: any, res: any) => {
 };
 export const embedByParamsLimitedV3 = async (req: any, res: any) => {
   try {
+    const employeeId = req.query.employeeId;
+    const employeeNik = req.query.employeeNik;
+
+    if (
+      _.isNil(employeeId) ||
+      employeeId === "" ||
+      _.isNil(employeeNik) ||
+      employeeNik === ""
+    ) {
+      res.render("404", {
+        // token: token,
+        // url: req.query.url,
+      });
+      return;
+    }
+
     const data = {
       jti: uuidv4(),
       aud: "tableau",
@@ -190,16 +213,11 @@ export const embedByParamsLimitedV3 = async (req: any, res: any) => {
     };
     const token = jwt.sign(data, secret, { header });
     console.log("embedByDropdown token: ", token);
+    // Both employeeId AND employeeNik must match the SAME row.
     const tableauEmbedDataFromDbV3 = await TableauEmbedV3.findOne({
       where: {
-        [Op.or]: [
-          {
-            n_employee_id: parseInt(req.query.employeeId ?? 0) ?? null,
-          },
-          {
-            c_employee_nik: req.query.employeeNik ?? "",
-          },
-        ],
+        n_employee_id: parseInt(employeeId),
+        c_employee_nik: employeeNik,
       },
     });
     console.log(
@@ -247,6 +265,96 @@ export const embedByParamsLimitedV3 = async (req: any, res: any) => {
         // url: req.query.url,
       });
     }
+  } catch (e) {
+    res.render("404", {
+      // token: token,
+      // url: req.query.url,
+    });
+  }
+};
+
+export const embedByParamsV5 = async (req: any, res: any) => {
+  try {
+    const url = req.query.url;
+    const employeeId = req.query.employeeId;
+    const employeeNik = req.query.employeeNik;
+
+    if (
+      _.isNil(url) ||
+      url === "" ||
+      _.isNil(employeeId) ||
+      employeeId === "" ||
+      _.isNil(employeeNik) ||
+      employeeNik === ""
+    ) {
+      res.render("404", {
+        // token: token,
+        // url: req.query.url,
+      });
+      return;
+    }
+
+    // Employee must have an access-list row in v3, matched by BOTH employeeId AND employeeNik...
+    const tableauEmbedDataFromDbV3 = await TableauEmbedV3.findOne({
+      where: {
+        n_employee_id: parseInt(employeeId),
+        c_employee_nik: employeeNik,
+      },
+    });
+    console.log(
+      "embedByParamsV5 tableauEmbedDataFromDbV3 data from db: ",
+      tableauEmbedDataFromDbV3
+    );
+
+    if (_.isNil(tableauEmbedDataFromDbV3)) {
+      res.render("404", {
+        // token: token,
+        // url: req.query.url,
+      });
+      return;
+    }
+
+    // ...and the requested 'url' must be one of the embeds listed for that employee
+    // (n_id from v3's j_embed_id) AND still ACTIVE in the master catalog.
+    const tableauEmbedDataFromMaster = await TableauEmbedMaster.findOne({
+      where: {
+        n_id: {
+          [Op.in]: tableauEmbedDataFromDbV3.dataValues.j_embed_id,
+        },
+        c_embed: url,
+        c_status: "ACTIVE",
+      },
+    });
+    console.log(
+      "embedByParamsV5 tableauEmbedDataFromMaster data from db: ",
+      tableauEmbedDataFromMaster
+    );
+
+    if (_.isNil(tableauEmbedDataFromMaster)) {
+      res.render("404", {
+        // token: token,
+        // url: req.query.url,
+      });
+      return;
+    }
+
+    const data = {
+      jti: uuidv4(),
+      aud: "tableau",
+      sub: userId,
+      // url: viz_dash_url,
+      scp: scopes,
+      exp: Math.floor(Date.now() / 1000) + tokenExpiryInMinutes * 60,
+      ...userAttributes,
+    };
+    const token = jwt.sign(data, secret, { header });
+    console.log("embedByParamsV5 token: ", token);
+
+    res.render("index-fullscreen", {
+      token: token,
+      pathUrl: process.env.PATH_URL,
+      url: url,
+    });
   } catch (e) {
     res.render("404", {
       // token: token,
